@@ -9,7 +9,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:installer": "tauri build --config src-tauri/tauri.release.conf.json"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.13.6",

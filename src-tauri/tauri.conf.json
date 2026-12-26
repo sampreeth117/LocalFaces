@@ -34,9 +34,6 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "resources": {
-      "target/release/DirectML.dll": "DirectML.dll"
-    },
     "shortDescription": "Completely local Windows photo face organizer",
     "longDescription": "LocalFaces scans selected local folders or drives strictly read-only, detects and embeds faces completely offline using open-licensed ONNX models, and groups photos by person.",
     "windows": {

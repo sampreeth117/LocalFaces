@@ -60,7 +60,7 @@ jobs:
         run: npm ci
 
       - name: Build Tauri NSIS installer
-        run: npm run tauri build
+        run: npm run build:installer
 
       - name: Upload installer to GitHub Release
         uses: softprops/action-gh-release@v2

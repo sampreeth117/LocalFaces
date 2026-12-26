@@ -54,7 +54,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ### Build Windows Installer (`.exe` — Current User or All Users)
 ```powershell
-npm run tauri build
+npm run build:installer
 ```
 The NSIS installer is written to `src-tauri/target/release/bundle/nsis/`.
 
