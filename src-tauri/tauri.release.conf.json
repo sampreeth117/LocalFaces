@@ -1,7 +1,7 @@
 {
   "bundle": {
     "resources": {
-      "target/release/DirectML.dll": "DirectML.dll"
+      "resources/DirectML.dll": "DirectML.dll"
     }
   }
 }

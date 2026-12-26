@@ -3,6 +3,7 @@ node_modules/
 dist/
 dist-ssr/
 src-tauri/target/
+src-tauri/resources/
 target/
 
 # Local app data, models, databases, thumbnails, and sample photos
