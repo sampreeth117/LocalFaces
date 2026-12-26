@@ -384,6 +384,25 @@ impl Database {
             );
             ",
         )?;
+
+        // Migration v2: v0.1.0 had a YuNet double-sigmoid bug that yielded 0 faces.
+        // Clear photo_scans once so upgrading users re-analyze existing photos cleanly without losing roots/thumbnails.
+        let dec_ver: i64 = conn
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'detector_decoder_version'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(1);
+        if dec_ver < 2 {
+            conn.execute("DELETE FROM photo_scans", [])?;
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('detector_decoder_version', '2')
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [],
+            )?;
+        }
         Ok(())
     }
 

@@ -398,9 +398,16 @@ fn run_scan_worker(
 
         match load_display_image(&path) {
             Ok((img, exif_meta)) => {
-                let thumb_path = save_thumbnail(&img, thumbs_dir, &cache_key)
-                    .ok()
-                    .map(|p| p.to_string_lossy().to_string());
+                // Reuse existing thumbnail on re-scans (e.g. after model/decoder upgrades) to save disk I/O
+                let bucket = &cache_key[..2.min(cache_key.len())];
+                let existing_thumb = thumbs_dir.join(bucket).join(format!("{cache_key}.jpg"));
+                let thumb_path = if existing_thumb.is_file() {
+                    Some(existing_thumb.to_string_lossy().to_string())
+                } else {
+                    save_thumbnail(&img, thumbs_dir, &cache_key)
+                        .ok()
+                        .map(|p| p.to_string_lossy().to_string())
+                };
 
                 match engine.detect_and_embed(&img, settings.detection_threshold) {
                     Ok(extracted) => {
@@ -502,7 +509,7 @@ fn run_scan_worker(
         }
 
         // Incremental clustering checkpoints so Sam can browse People live during long scans
-        if since_last_cluster >= 150 {
+        if since_last_cluster >= 500 {
             since_last_cluster = 0;
             run_incremental_cluster(db, pack.id, settings.cluster_threshold)?;
             let _ = app.emit("library-updated", ());

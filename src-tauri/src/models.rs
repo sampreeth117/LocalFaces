@@ -171,7 +171,7 @@ pub async fn download_pack(
     let total_all = pack.detector.size_bytes + pack.embedder.size_bytes;
 
     let client = reqwest::Client::builder()
-        .user_agent("LocalFaces/0.1.0 (+https://github.com/sampreeth117/LocalFaces)")
+        .user_agent("LocalFaces/0.1.1 (+https://github.com/sampreeth117/LocalFaces)")
         .build()?;
 
     let mut completed_bytes: u64 = 0;

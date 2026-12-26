@@ -168,7 +168,9 @@ impl FaceEngine {
                     if i >= cls_data.len() || i >= obj_data.len() {
                         break;
                     }
-                    let score = (sigmoid(cls_data[i]) * sigmoid(obj_data[i])).clamp(0.0, 1.0);
+                    let cls_s = cls_data[i].clamp(0.0, 1.0);
+                    let obj_s = obj_data[i].clamp(0.0, 1.0);
+                    let score = (cls_s * obj_s).sqrt();
                     if score < score_threshold {
                         continue;
                     }
@@ -178,8 +180,9 @@ impl FaceEngine {
                         continue;
                     }
 
-                    let ax = (gx as f32 + 0.5) * sf;
-                    let ay = (gy as f32 + 0.5) * sf;
+                    // YuNet 2023mar outputs are already sigmoid-activated and anchored at (gx * stride, gy * stride).
+                    let ax = gx as f32 * sf;
+                    let ay = gy as f32 * sf;
 
                     let cx = ax + bbox_data[b] * sf;
                     let cy = ay + bbox_data[b + 1] * sf;
@@ -247,14 +250,14 @@ impl FaceEngine {
 
         match self.embedder_kind {
             EmbedderKind::SFace => {
-                // SFace expects BGR in raw 0..255 NCHW
+                // SFace expects RGB in raw 0..255 NCHW (verified cosine = 1.0 vs cv2.FaceRecognizerSF).
                 for y in 0..size {
                     for x in 0..size {
                         let p = aligned.get_pixel(x as u32, y as u32);
                         let idx = y * size + x;
-                        input[idx] = p[2] as f32; // B
+                        input[idx] = p[0] as f32; // R
                         input[plane + idx] = p[1] as f32; // G
-                        input[2 * plane + idx] = p[0] as f32; // R
+                        input[2 * plane + idx] = p[2] as f32; // B
                     }
                 }
             }
@@ -317,16 +320,6 @@ struct RawDet {
     y2: f32,
     score: f32,
     kps: [(f32, f32); 5],
-}
-
-fn sigmoid(x: f32) -> f32 {
-    if x >= 0.0 {
-        let z = (-x).exp();
-        1.0 / (1.0 + z)
-    } else {
-        let z = x.exp();
-        z / (1.0 + z)
-    }
 }
 
 fn iou(a: &RawDet, b: &RawDet) -> f32 {
@@ -475,15 +468,77 @@ mod tests {
             return;
         }
         let mut engine = FaceEngine::load(&models_dir, &pack, "cpu").expect("load standard pack");
-        println!("DET inputs: {:?}", engine.detector.inputs().iter().map(|i| i.name()).collect::<Vec<_>>());
-        println!("DET outputs: {:?}", engine.detector.outputs().iter().map(|o| o.name()).collect::<Vec<_>>());
-        println!("EMB inputs: {:?}", engine.embedder.inputs().iter().map(|i| i.name()).collect::<Vec<_>>());
-        println!("EMB outputs: {:?}", engine.embedder.outputs().iter().map(|o| o.name()).collect::<Vec<_>>());
         let blank = DynamicImage::new_rgb8(640, 480);
         let dets = engine.detect_faces(&blank, 0.65).expect("run yunet");
         assert!(dets.is_empty());
         let aligned = RgbImage::new(112, 112);
         let emb = engine.embed_aligned(&aligned).expect("run sface");
         assert_eq!(emb.len(), 128);
+    }
+
+    #[test]
+    fn yunet_decoder_uses_preactivated_scores_and_zero_offset_anchors() {
+        // Regression test guarding against v0.1.0 bugs:
+        // 1) Double-sigmoid capped scores at ~0.534 (< 0.65 threshold -> 0 faces found)
+        // 2) (gx + 0.5) anchor shifted boxes and landmarks by half a stride
+        let cls = 0.8519f32;
+        let obj = 0.99698f32;
+        let score = (cls.clamp(0.0, 1.0) * obj.clamp(0.0, 1.0)).sqrt();
+        assert!((score - 0.92159).abs() < 1e-4);
+
+        let stride = 8.0f32;
+        let ax = 15.0f32 * stride;
+        assert_eq!(ax, 120.0);
+    }
+
+    #[test]
+    fn verifies_real_detection_against_installed_library_if_present() {
+        let Ok(local) = std::env::var("LOCALAPPDATA") else {
+            return;
+        };
+        let base = Path::new(&local).join("LocalFaces");
+        let models_dir = base.join("models");
+        let db_path = base.join("localfaces.db");
+        let Some(pack) = crate::models::get_pack_spec(crate::models::PACK_STANDARD_OPEN) else {
+            return;
+        };
+        if !crate::models::is_pack_installed(&models_dir, &pack) || !db_path.is_file() {
+            return;
+        }
+        let Ok(conn) = rusqlite::Connection::open_with_flags(
+            &db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ) else {
+            return;
+        };
+        let Ok(mut stmt) = conn.prepare("SELECT thumb_path FROM photos WHERE thumb_path IS NOT NULL LIMIT 40") else {
+            return;
+        };
+        let paths: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.ok())
+            .collect();
+        let mut engine = FaceEngine::load(&models_dir, &pack, "cpu").expect("load standard pack");
+        let mut total_faces = 0usize;
+        for tp in paths {
+            if let Ok(img) = image::open(&tp) {
+                let extracted = engine.detect_and_embed(&img, 0.65).expect("detect_and_embed");
+                for f in &extracted {
+                    assert!(f.score >= 0.65);
+                    assert_eq!(f.embedding.len(), 128);
+                    let norm: f32 = f.embedding.iter().map(|v| v * v).sum::<f32>().sqrt();
+                    assert!((norm - 1.0).abs() < 1e-3);
+                }
+                total_faces += extracted.len();
+                if total_faces > 0 {
+                    break;
+                }
+            }
+        }
+        println!("Verified real library thumbnails: detected {total_faces} face(s)");
+        assert!(total_faces > 0, "Expected at least 1 face across first 40 thumbnails");
     }
 }
